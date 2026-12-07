@@ -1,7 +1,7 @@
-const CACHE = "gohan-v1";
+const CACHE = "gohan-v2";
 const FILES = ["./", "index.html", "manifest.webmanifest", "icon.png"];
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 // 保存してある画面をすぐ出して、裏で新しい版を取りにいく

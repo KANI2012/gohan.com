@@ -44,6 +44,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <body>
 <main id="view"></main>
 <nav id="nav">
+<button data-tab="list">買い物</button>
 <button data-tab="food">食材</button>
 <button data-tab="dish">献立</button>
 <button data-tab="set">設定</button>
@@ -61,7 +62,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <script>
 "use strict";
 const KEY="gohan-memo-v1";
-const blank=()=>({items:[],dishes:[],checked:[],lock:null});
+const blank=()=>({items:[],dishes:[],checked:[],list:[],lock:null});
 let data=blank(),tab="food";
 try{const s=JSON.parse(localStorage.getItem(KEY));if(s)data=valid(s)}catch(e){}
 
@@ -70,8 +71,10 @@ function valid(s){
   const dishes=s.dishes.map(d=>({id:String(d.id),name:String(d.name)}));
   const ids=new Set(dishes.map(d=>d.id));
   const items=s.items.map(i=>({id:String(i.id),name:String(i.name),stock:!!i.stock,dishes:(i.dishes||[]).map(String).filter(x=>ids.has(x))}));
-  return {items,dishes,checked:(s.checked||[]).map(String),lock:s.lock&&s.lock.salt&&s.lock.hash?s.lock:null};
+  const list=(Array.isArray(s.list)?s.list:[]).map(x=>({id:String(x.id),name:String(x.name),done:!!x.done}));
+  return {items,dishes,list,checked:(s.checked||[]).map(String),lock:s.lock&&s.lock.salt&&s.lock.hash?s.lock:null};
 }
+if(data.list.some(x=>!x.done))tab="list";
 function save(){try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){alert("保存できませんでした。Safariのプライベートモードを使っていないか確認してね")}}
 const $=s=>document.querySelector(s);
 const esc=s=>s.replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
@@ -86,7 +89,13 @@ function row(i){
 function render(){
   document.querySelectorAll("#nav button").forEach(b=>b.dataset.tab===tab?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"));
   let h="";
-  if(tab==="food"){
+  if(tab==="list"){
+    h=`<h1>今日の買い物</h1>
+    <form id="addList" class="row"><input type="text" name="name" placeholder="買うものを入力" aria-label="買うものを入力" enterkeyhint="done"><button class="primary" style="white-space:nowrap">追加</button></form>
+    <p><button data-act="fromItems">いつもの食材から選ぶ</button></p>
+    ${data.list.map(x=>`<div class="row ${x.done?"done":""}"><button class="main" data-act="editList" data-id="${esc(x.id)}">${esc(x.name)}</button><button class="check" data-act="checkList" data-id="${esc(x.id)}" aria-pressed="${x.done}" aria-label="${esc(x.name)}をカゴに入れた">${x.done?"✓":""}</button></div>`).join("")||'<div class="empty">今日買うものを入れてね。<br>名前をタップすると、直したり消したりできます。</div>'}
+    ${data.list.some(x=>x.done)?'<button data-act="clearDone">チェックしたものを消す</button>':""}`;
+  }else if(tab==="food"){
     const stock=data.items.filter(i=>i.stock),buy=data.items.filter(i=>!i.stock);
     h=`<h2>常備食材</h2><div class="chips">${stock.map(i=>`<button data-act="item" data-id="${esc(i.id)}">${esc(i.name)}</button>`).join("")||'<span class="note">まだありません</span>'}</div>
     <h1 style="margin-top:22px">これを買えば大丈夫</h1>
@@ -106,19 +115,30 @@ function render(){
   }
   $("#view").innerHTML=h;
 }
-function open(html){const s=$("#sheet");s.innerHTML=html;if(!s.open)s.showModal();s.scrollTop=0}
+function open(html,outside){const s=$("#sheet");s.dataset.outside=outside?"1":"";s.innerHTML=html;if(!s.open)s.showModal();s.scrollTop=0}
 const close=()=>$("#sheet").close();
 const closeBtn='<button type="button" data-act="close">とじる</button>';
 
 function showItem(id){
   const i=item(id);
-  open(`<h1>${esc(i.name)}</h1><h2>こんな料理にできる</h2><div class="chips">${i.dishes.map(d=>`<button data-act="dish" data-id="${esc(d)}">${esc(dish(d).name)}</button>`).join("")||'<span class="note">「設定」で献立と結び付けてね</span>'}</div><p>${closeBtn}</p>`);
+  open(`<h1>${esc(i.name)}</h1><h2>こんな料理にできる</h2><div class="chips">${i.dishes.map(d=>`<button data-act="dish" data-id="${esc(d)}">${esc(dish(d).name)}</button>`).join("")||'<span class="note">「設定」で献立と結び付けてね</span>'}</div><p>${closeBtn}</p>`,true);
 }
 function showDish(id){
   const list=data.items.filter(i=>i.dishes.includes(id));
   const part=(t,a)=>a.length?`<h2>${t}</h2>${a.map(row).join("")}`:"";
-  open(`<div data-dish="${esc(id)}"><h1>${esc(dish(id).name)}</h1>${part("買う食材",list.filter(i=>!i.stock))}${part("常備食材",list.filter(i=>i.stock))}${list.length?"":'<p class="note">「設定」で食材を結び付けてね</p>'}<p>${closeBtn}</p></div>`);
+  open(`<div data-dish="${esc(id)}"><h1>${esc(dish(id).name)}</h1>${part("買う食材",list.filter(i=>!i.stock))}${part("常備食材",list.filter(i=>i.stock))}${list.length?"":'<p class="note">「設定」で食材を結び付けてね</p>'}<p>${closeBtn}</p></div>`,true);
 }
+function showPicker(){
+  const names=new Set(data.list.map(x=>x.name));
+  open(`<h1>いつもの食材から選ぶ</h1><p class="note">タップすると買い物リストに入ります。もう一度タップで外せます。</p><div class="chips">${data.items.map(i=>`<button data-act="toList" data-id="${esc(i.id)}" class="${names.has(i.name)?"on":""}" aria-pressed="${names.has(i.name)}">${esc(i.name)}</button>`).join("")||'<span class="note">食材がまだありません</span>'}</div><p>${closeBtn}</p>`,true);
+}
+// 枠の外をタップしたら閉じる（入力中の画面は閉じない）
+$("#sheet").addEventListener("click",e=>{
+  const s=e.currentTarget;
+  if(!s.dataset.outside||e.target!==s)return;
+  const r=s.getBoundingClientRect();
+  if(e.clientY<r.top||e.clientY>r.bottom||e.clientX<r.left||e.clientX>r.right)s.close();
+});
 const toggles=(arr,sel)=>arr.map(x=>`<button type="button" data-act="pick" data-id="${esc(x.id)}" class="${sel(x)?"on":""}" aria-pressed="${!!sel(x)}">${esc(x.name)}</button>`).join("")||'<span class="note">まだありません</span>';
 
 function editor(kind,id){
@@ -132,6 +152,17 @@ function editor(kind,id){
   <div class="chips"><button class="primary">保存</button>${closeBtn}${x?'<button type="button" class="danger" data-act="del">削除</button>':""}</div></form>`);
 }
 document.addEventListener("submit",e=>{
+  if(e.target.id==="addList"||e.target.id==="editListForm"){
+    e.preventDefault();
+    const name=e.target.elements.name.value.trim();
+    if(!name)return;
+    const adding=e.target.id==="addList";
+    if(adding)data.list.push({id:uid(),name,done:false});
+    else{const x=data.list.find(x=>x.id===e.target.dataset.id);if(x)x.name=name;close()}
+    save();render();
+    if(adding)$("#addList input").focus();
+    return;
+  }
   if(e.target.id!=="edit")return;
   e.preventDefault();
   const f=e.target,name=f.elements.name.value.trim();
@@ -184,7 +215,7 @@ document.addEventListener("click",async e=>{
     save();
     const inSheet=b.closest("[data-dish]");
     render();
-    if(inSheet)showDish(inSheet.dataset.dish);
+    if(inSheet){const top=$("#sheet").scrollTop;showDish(inSheet.dataset.dish);$("#sheet").scrollTop=top}
   }
   else if(act==="uncheck"){data.checked=[];save();render()}
   else if(act==="editItem")editor("item",id);
@@ -198,7 +229,26 @@ document.addEventListener("click",async e=>{
     save();close();render();
   }
   else if(act==="export")exportData();
-  else if(act==="import")$("#file").click();
+  else if(act==="import"){
+    const home=navigator.standalone===true||matchMedia("(display-mode: standalone)").matches;
+    open(`<h1>ホーム画面のアイコンから開いたアプリだよね？</h1><p class="note">${home?"✅ 今はアイコンから開いています。このまま進んで大丈夫です。":"⚠️ 今はブラウザで開いているみたいです。ここで読み込んでも、ホーム画面のアプリには入りません。いったん閉じて、アイコンから開いてね。"}</p><div class="chips"><button class="primary" data-act="pickFile">ファイルを選ぶ</button>${closeBtn}</div>`,true);
+  }
+  else if(act==="pickFile"){close();$("#file").click()}
+  else if(act==="checkList"){const x=data.list.find(x=>x.id===id);x.done=!x.done;save();render()}
+  else if(act==="clearDone"){data.list=data.list.filter(x=>!x.done);save();render()}
+  else if(act==="editList"){
+    const x=data.list.find(x=>x.id===id);
+    open(`<form id="editListForm" class="stack" data-id="${esc(x.id)}"><h1>買うものを編集</h1><input type="text" name="name" required value="${esc(x.name)}"><div class="chips"><button class="primary">保存</button>${closeBtn}<button type="button" class="danger" data-act="delList" data-id="${esc(x.id)}">削除</button></div></form>`);
+  }
+  else if(act==="delList"){data.list=data.list.filter(x=>x.id!==id);save();close();render()}
+  else if(act==="fromItems")showPicker();
+  else if(act==="toList"){
+    const name=item(id).name;
+    if(data.list.some(x=>x.name===name))data.list=data.list.filter(x=>x.name!==name);
+    else data.list.push({id:uid(),name,done:false});
+    save();render();
+    const top=$("#sheet").scrollTop;showPicker();$("#sheet").scrollTop=top;
+  }
   else if(act==="lock"){
     if(data.lock){if(confirm("ロックをオフにする？")){data.lock=null;save();render()}return}
     open(`<div class="stack"><h1>パスワードを決める</h1><input type="password" id="p1" placeholder="パスワード" autocomplete="new-password"><input type="password" id="p2" placeholder="もう一度" autocomplete="new-password"><div class="chips"><button class="primary" data-act="setLock">設定する</button>${closeBtn}</div></div>`);
