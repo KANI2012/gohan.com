@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ごはんメモ">
+<meta name="theme-color" content="#fbf6ee">
+<title>ごはんメモ</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+:root{--bg:#fbf6ee;--card:#fff;--text:#3b322c;--sub:#85786d;--line:#eadfd2;--accent:#b85c34;--soft:#f7e6da}
+@media (prefers-color-scheme:dark){:root{--bg:#1f1b18;--card:#2b2622;--text:#f1e9e1;--sub:#b3a599;--line:#40372f;--accent:#e8916a;--soft:#45332a}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"Hiragino Sans",sans-serif;font-size:17px}
+main{max-width:560px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 90px)}
+h1{font-size:22px;margin:4px 0 12px}h2{font-size:15px;color:var(--sub);margin:22px 0 8px}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:10px 14px;min-height:44px}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+.danger{color:var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{border-radius:22px}
+.row{display:flex;gap:8px;margin-bottom:8px}
+.row .main{flex:1;text-align:left;min-height:56px;overflow-wrap:anywhere}
+.check{width:56px;font-size:22px;padding:0}
+.done .main{opacity:.45;text-decoration:line-through}
+.done .check,.on{background:var(--soft);border-color:var(--accent)}
+.empty{color:var(--sub);border:1px dashed var(--line);border-radius:12px;padding:16px;line-height:1.7}
+.note{color:var(--sub);font-size:14px;line-height:1.6}
+input[type=text],input[type=password]{width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card)}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;border-radius:0;background:none;color:var(--sub);min-height:60px}
+nav button[aria-current=page]{color:var(--accent);font-weight:700;box-shadow:inset 0 3px var(--accent)}
+dialog{border:0;padding:20px 16px calc(env(safe-area-inset-bottom) + 20px);width:100%;max-width:560px;max-height:85vh;margin:auto auto 0;border-radius:20px 20px 0 0;background:var(--bg);color:var(--text)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+#lock{position:fixed;inset:0;background:var(--bg);z-index:10;padding:30vh 24px 0;text-align:center}
+#lock[hidden]{display:none}
+.stack>*{margin-bottom:10px}
+</style>
+</head>
+<body>
+<main id="view"></main>
+<nav id="nav">
+<button data-tab="food">食材</button>
+<button data-tab="dish">献立</button>
+<button data-tab="set">設定</button>
+</nav>
+<dialog id="sheet"></dialog>
+<div id="lock" hidden>
+<form id="lockForm" class="stack">
+<p>パスワードを入力してね</p>
+<input type="password" id="lockInput" autocomplete="current-password">
+<button class="primary">ひらく</button>
+<p id="lockMsg" class="note"></p>
+<button type="button" id="forgot">忘れたとき</button>
+</form>
+</div>
+<script>
+"use strict";
+const KEY="gohan-memo-v1";
+const blank=()=>({items:[],dishes:[],checked:[],lock:null});
+let data=blank(),tab="food";
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s)data=valid(s)}catch(e){}
+
+function valid(s){
+  if(!s||!Array.isArray(s.items)||!Array.isArray(s.dishes))throw new Error("bad");
+  const dishes=s.dishes.map(d=>({id:String(d.id),name:String(d.name)}));
+  const ids=new Set(dishes.map(d=>d.id));
+  const items=s.items.map(i=>({id:String(i.id),name:String(i.name),stock:!!i.stock,dishes:(i.dishes||[]).map(String).filter(x=>ids.has(x))}));
+  return {items,dishes,checked:(s.checked||[]).map(String),lock:s.lock&&s.lock.salt&&s.lock.hash?s.lock:null};
+}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){alert("保存できませんでした。Safariのプライベートモードを使っていないか確認してね")}}
+const $=s=>document.querySelector(s);
+const esc=s=>s.replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const item=id=>data.items.find(i=>i.id===id);
+const dish=id=>data.dishes.find(d=>d.id===id);
+
+function row(i){
+  const on=data.checked.includes(i.id);
+  return `<div class="row ${on?"done":""}"><button class="main" data-act="item" data-id="${esc(i.id)}">${esc(i.name)}</button><button class="check" data-act="check" data-id="${esc(i.id)}" aria-pressed="${on}" aria-label="${esc(i.name)}をカゴに入れた">${on?"✓":""}</button></div>`;
+}
+function render(){
+  document.querySelectorAll("#nav button").forEach(b=>b.dataset.tab===tab?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"));
+  let h="";
+  if(tab==="food"){
+    const stock=data.items.filter(i=>i.stock),buy=data.items.filter(i=>!i.stock);
+    h=`<h2>常備食材</h2><div class="chips">${stock.map(i=>`<button data-act="item" data-id="${esc(i.id)}">${esc(i.name)}</button>`).join("")||'<span class="note">まだありません</span>'}</div>
+    <h1 style="margin-top:22px">これを買えば大丈夫</h1>
+    ${buy.map(row).join("")||'<div class="empty">まだ食材がありません。<br>「設定」で追加するか、最初の中身ファイルを読み込んでね。</div>'}
+    ${data.checked.length?'<button data-act="uncheck">チェックを全部はずす</button>':""}`;
+  }else if(tab==="dish"){
+    h=`<h1>献立</h1>${data.dishes.map(d=>`<div class="row"><button class="main" data-act="dish" data-id="${esc(d.id)}">${esc(d.name)}</button></div>`).join("")||'<div class="empty">「設定」で献立を追加してね。</div>'}`;
+  }else{
+    const list=(arr,act)=>arr.map(x=>`<div class="row"><button class="main" data-act="${act}" data-id="${esc(x.id)}">${esc(x.name)}${x.stock?' <span class="note">常備</span>':""}</button></div>`).join("");
+    h=`<h1>設定</h1>
+    <h2>食材（タップで編集）</h2><button class="primary" data-act="editItem">＋ 食材を追加</button><div style="margin-top:8px">${list(data.items,"editItem")}</div>
+    <h2>献立（タップで編集）</h2><button class="primary" data-act="editDish">＋ 献立を追加</button><div style="margin-top:8px">${list(data.dishes,"editDish")}</div>
+    <h2>バックアップ</h2><div class="chips"><button data-act="export">保存する</button><button data-act="import">読み込む</button></div><input type="file" id="file" accept=".json,application/json" hidden>
+    <p class="note">中身はこのスマホの中だけにあります。変更したら、ときどき保存しておくと安心です。</p>
+    <h2>パスワードロック</h2><button data-act="lock">${data.lock?"オフにする":"オンにする"}</button>
+    <p class="note">画面を開けにくくする鍵です。バックアップファイルは暗号化されません。</p>`;
+  }
+  $("#view").innerHTML=h;
+}
+function open(html){const s=$("#sheet");s.innerHTML=html;if(!s.open)s.showModal();s.scrollTop=0}
+const close=()=>$("#sheet").close();
+const closeBtn='<button type="button" data-act="close">とじる</button>';
+
+function showItem(id){
+  const i=item(id);
+  open(`<h1>${esc(i.name)}</h1><h2>こんな料理にできる</h2><div class="chips">${i.dishes.map(d=>`<button data-act="dish" data-id="${esc(d)}">${esc(dish(d).name)}</button>`).join("")||'<span class="note">「設定」で献立と結び付けてね</span>'}</div><p>${closeBtn}</p>`);
+}
+function showDish(id){
+  const list=data.items.filter(i=>i.dishes.includes(id));
+  const part=(t,a)=>a.length?`<h2>${t}</h2>${a.map(row).join("")}`:"";
+  open(`<div data-dish="${esc(id)}"><h1>${esc(dish(id).name)}</h1>${part("買う食材",list.filter(i=>!i.stock))}${part("常備食材",list.filter(i=>i.stock))}${list.length?"":'<p class="note">「設定」で食材を結び付けてね</p>'}<p>${closeBtn}</p></div>`);
+}
+const toggles=(arr,sel)=>arr.map(x=>`<button type="button" data-act="pick" data-id="${esc(x.id)}" class="${sel(x)?"on":""}" aria-pressed="${!!sel(x)}">${esc(x.name)}</button>`).join("")||'<span class="note">まだありません</span>';
+
+function editor(kind,id){
+  const isItem=kind==="item",x=id?(isItem?item(id):dish(id)):null;
+  open(`<form id="edit" class="stack" data-kind="${kind}" data-id="${x?esc(x.id):""}">
+  <h1>${isItem?"食材":"献立"}を${x?"編集":"追加"}</h1>
+  <input type="text" name="name" required placeholder="${isItem?"例：エリンギ":"例：茶碗蒸し"}" value="${x?esc(x.name):""}">
+  ${isItem?`<label><input type="checkbox" name="stock" ${x&&x.stock?"checked":""}> 常備食材にする</label>`:""}
+  <h2>${isItem?"できる料理":"使う食材"}（タップで選ぶ）</h2>
+  <div class="chips">${isItem?toggles(data.dishes,d=>x&&x.dishes.includes(d.id)):toggles(data.items,i=>x&&i.dishes.includes(x.id))}</div>
+  <div class="chips"><button class="primary">保存</button>${closeBtn}${x?'<button type="button" class="danger" data-act="del">削除</button>':""}</div></form>`);
+}
+document.addEventListener("submit",e=>{
+  if(e.target.id!=="edit")return;
+  e.preventDefault();
+  const f=e.target,name=f.elements.name.value.trim();
+  if(!name)return;
+  const picked=[...f.querySelectorAll('[data-act=pick].on')].map(b=>b.dataset.id);
+  if(f.dataset.kind==="item"){
+    let x=item(f.dataset.id);
+    if(!x)data.items.push(x={id:uid()});
+    Object.assign(x,{name,stock:f.elements.stock.checked,dishes:picked});
+  }else{
+    let x=dish(f.dataset.id);
+    if(!x)data.dishes.push(x={id:uid()});
+    x.name=name;
+    data.items.forEach(i=>{i.dishes=i.dishes.filter(d=>d!==x.id);if(picked.includes(i.id))i.dishes.push(x.id)});
+  }
+  save();close();render();
+});
+
+async function hash(pw,salt){
+  const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveBits"]);
+  const b=await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:new TextEncoder().encode(salt),iterations:200000},k,256);
+  return [...new Uint8Array(b)].map(n=>n.toString(16).padStart(2,"0")).join("");
+}
+async function exportData(){
+  const {lock,...rest}=data;
+  const file=new File([JSON.stringify(rest,null,2)],"gohan-backup.json",{type:"application/json"});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
+  const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=file.name;a.click();
+}
+document.addEventListener("change",async e=>{
+  if(e.target.id!=="file"||!e.target.files[0])return;
+  try{
+    const next=valid(JSON.parse(await e.target.files[0].text()));
+    if(data.items.length&&!confirm("今の中身を、ファイルの中身に置きかえます。いい？"))return;
+    next.lock=data.lock;data=next;save();tab="food";render();
+  }catch(err){alert("読み込めませんでした。ファイルを確認してね")}
+  finally{e.target.value=""}
+});
+
+document.addEventListener("click",async e=>{
+  const b=e.target.closest("button");
+  if(!b)return;
+  if(b.dataset.tab){tab=b.dataset.tab;render();scrollTo(0,0);return}
+  const {act,id}=b.dataset;
+  if(act==="item")showItem(id);
+  else if(act==="dish")showDish(id);
+  else if(act==="close")close();
+  else if(act==="check"){
+    data.checked=data.checked.includes(id)?data.checked.filter(x=>x!==id):[...data.checked,id];
+    save();
+    const inSheet=b.closest("[data-dish]");
+    render();
+    if(inSheet)showDish(inSheet.dataset.dish);
+  }
+  else if(act==="uncheck"){data.checked=[];save();render()}
+  else if(act==="editItem")editor("item",id);
+  else if(act==="editDish")editor("dish",id);
+  else if(act==="pick")b.setAttribute("aria-pressed",b.classList.toggle("on"));
+  else if(act==="del"){
+    const f=b.closest("form"),x=f.dataset.id;
+    if(!confirm("削除していい？"))return;
+    if(f.dataset.kind==="item"){data.items=data.items.filter(i=>i.id!==x);data.checked=data.checked.filter(c=>c!==x)}
+    else{data.dishes=data.dishes.filter(d=>d.id!==x);data.items.forEach(i=>i.dishes=i.dishes.filter(d=>d!==x))}
+    save();close();render();
+  }
+  else if(act==="export")exportData();
+  else if(act==="import")$("#file").click();
+  else if(act==="lock"){
+    if(data.lock){if(confirm("ロックをオフにする？")){data.lock=null;save();render()}return}
+    open(`<div class="stack"><h1>パスワードを決める</h1><input type="password" id="p1" placeholder="パスワード" autocomplete="new-password"><input type="password" id="p2" placeholder="もう一度" autocomplete="new-password"><div class="chips"><button class="primary" data-act="setLock">設定する</button>${closeBtn}</div></div>`);
+  }
+  else if(act==="setLock"){
+    const p=$("#p1").value;
+    if(!p||p!==$("#p2").value){alert("2つのパスワードが同じになるように入力してね");return}
+    const salt=uid()+uid();
+    data.lock={salt,hash:await hash(p,salt)};save();close();render();
+  }
+});
+$("#lockForm").addEventListener("submit",async e=>{
+  e.preventDefault();
+  if(await hash($("#lockInput").value,data.lock.salt)===data.lock.hash){$("#lock").hidden=true;$("#lockInput").value="";$("#lockMsg").textContent=""}
+  else $("#lockMsg").textContent="パスワードが違うみたい";
+});
+$("#forgot").addEventListener("click",()=>{
+  if(!confirm("中身を全部消して最初からにします。バックアップがあれば、あとで読み込めます。消していい？"))return;
+  data=blank();save();$("#lock").hidden=true;render();
+});
+const lockNow=()=>{if(data.lock){close();$("#lock").hidden=false}};
+document.addEventListener("visibilitychange",()=>{if(document.hidden)lockNow()});
+render();lockNow();
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script>
+</body>
+</html>
